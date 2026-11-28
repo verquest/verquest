@@ -515,20 +515,65 @@ module Verquest
         "(#{schema_options.keys.join(", ")}), give it a name: or #{alternative}"
     end
 
-    # Errors for root keys that only another version declares
+    # Removes the root keys that only another version declares, with an error for each
     #
     # @param params [Hash] The params being processed
     # @param version [Verquest::Version] The resolved version
-    # @return [Array<Hash>] One error per key, in the format of validation errors
-    def other_version_key_errors(params, version)
-      other_names = versions.property_names - version.all_properties.keys
+    # @return [Array(Hash, Array<Hash>)] The params without those keys, and one error per key
+    def without_other_version_keys(params, version)
+      other_names = versions.property_names - version.root_property_names
+      found = params.keys.select { |key| other_names.include?(key.to_s) }
+      return [params, []] if found.empty?
 
-      params.keys.filter_map do |key|
-        key = key.to_s
-        next unless other_names.include?(key)
+      errors = found.map { |key| root_key_error(key.to_s, "other_version", "`#{key}` isn't available in version #{version.name}") }
+      [params.except(*found), errors]
+    end
 
-        {pointer: "/#{key}", type: "other_version", message: "`#{key}` isn't available in version #{version.name}", details: nil}
+    # Removes the root keys the version doesn't accept, with an error for each
+    #
+    # A key is accepted when it's a declared String key, or when the schema accepts it
+    # (additionalProperties isn't false, or it matches patternProperties). Keys only another
+    # version declares stay unknown here; with reject_other_version_keys,
+    # {#without_other_version_keys} removes and reports them before this runs.
+    #
+    # @param params [Hash] The params being processed
+    # @param version [Verquest::Version] The resolved version
+    # @param remove_accepted [Boolean] Whether to also remove undeclared keys the schema accepts, as remove_extra_root_keys does
+    # @return [Array(Hash, Array<Hash>)] The params without the removed keys, and one error per unknown key
+    def without_unknown_keys(params, version, remove_accepted:)
+      undeclared = params.keys.reject { |key| key.is_a?(String) && version.declares_root_key?(key) }
+      return [params, []] if undeclared.empty?
+
+      unknown = undeclared.reject { |key| key.is_a?(String) && version.accepts_root_key?(key) }
+      [params.except(*(remove_accepted ? undeclared : unknown)), unknown.map { |key| unknown_key_error(key, version) }]
+    end
+
+    # The error for a root key the version doesn't accept
+    #
+    # @param key [String, Symbol, Object] The unknown key
+    # @param version [Verquest::Version] The resolved version
+    # @return [Hash] The error, in the format of validation errors
+    def unknown_key_error(key, version)
+      accepted = version.root_property_names
+      name = key.to_s
+      message = if !key.is_a?(String) && accepted.include?(name)
+        "`#{name}` isn't a String key; process reads String keys only"
+      else
+        "`#{name}` isn't a parameter of version #{version.name}. #{accepted.empty? ? "It accepts none." : "It accepts: #{accepted.join(", ")}."}"
       end
+
+      root_key_error(name, "unknown", message, {accepted:})
+    end
+
+    # Builds the validation error of a root key
+    #
+    # @param name [String] The root key
+    # @param type [String] The error type
+    # @param message [String] The error message
+    # @param details [Hash, nil] The error details
+    # @return [Hash] The error, with an escaped JSON pointer
+    def root_key_error(name, type, message, details = nil)
+      {pointer: Correction.pointer([name]), type:, message:, details:}
     end
 
     # Reports failed params according to the validation_error_handling setting

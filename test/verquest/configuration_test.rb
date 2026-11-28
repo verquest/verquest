@@ -18,6 +18,7 @@ module Verquest
         default_additional_properties: false,
         query_array_explode: true,
         reject_other_version_keys: false,
+        reject_unknown_keys: false,
         custom_field_types: {},
         version_resolver: VersionResolver,
         current_version: nil
@@ -32,6 +33,7 @@ module Verquest
         default_additional_properties: config.default_additional_properties,
         query_array_explode: config.query_array_explode,
         reject_other_version_keys: config.reject_other_version_keys,
+        reject_unknown_keys: config.reject_unknown_keys,
         custom_field_types: config.custom_field_types,
         version_resolver: config.version_resolver,
         current_version: config.current_version

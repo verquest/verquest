@@ -16,13 +16,17 @@ module Verquest
     # @param validate [Boolean, nil] Whether to validate the params, defaults to configuration setting
     # @param remove_extra_root_keys [Boolean, nil] Whether to remove extra keys at the root level, defaults to configuration setting
     # @param reject_other_version_keys [Boolean, nil] Whether to report root keys only another version declares as validation errors (only when validating), defaults to configuration setting
+    # @param reject_unknown_keys [Boolean, nil] Whether to report root keys the version doesn't accept as validation errors (only when validating;
+    #   for a root one_of, keys no variant accepts), instead of removing them, defaults to configuration setting unless remove_extra_root_keys is true
     # @param lenient [Boolean, nil] Whether a query or path request corrects values instead of rejecting them, defaults to
     #   comparing the requested version with the configuration's lenient_through
     # @yieldparam correction [Verquest::Correction] Each correction a lenient request made
     # @return [Verquest::Result, Hash] When validation_error_handling is :result, returns a Success result with mapped params or Failure result with validation errors.
     #   When validation_error_handling is :raise, returns mapped params directly or raises InvalidParamsError with validation errors.
-    def process(params, version: nil, validate: nil, remove_extra_root_keys: nil, reject_other_version_keys: nil, lenient: nil, &on_correction)
+    def process(params, version: nil, validate: nil, remove_extra_root_keys: nil, reject_other_version_keys: nil, reject_unknown_keys: nil, lenient: nil, &on_correction)
       validate = Verquest.configuration.validate_params if validate.nil?
+      # An explicit remove_extra_root_keys: true wins over config.reject_unknown_keys
+      reject_unknown_keys = remove_extra_root_keys != true && Verquest.configuration.reject_unknown_keys if reject_unknown_keys.nil?
       remove_extra_root_keys = Verquest.configuration.remove_extra_root_keys if remove_extra_root_keys.nil?
       reject_other_version_keys = Verquest.configuration.reject_other_version_keys if reject_other_version_keys.nil?
 
@@ -33,11 +37,17 @@ module Verquest
       params = params.dup
       params = params.to_unsafe_h if params.respond_to?(:to_unsafe_h)
 
-      if validate && reject_other_version_keys && (other_version_errors = other_version_key_errors(params, version_class)).any?
-        return validation_failure(other_version_errors)
+      key_errors = []
+      if validate && reject_other_version_keys
+        params, key_errors = without_other_version_keys(params, version_class)
       end
 
-      params = params.slice(*version_class.all_properties.keys) if remove_extra_root_keys && !version_class.combination?
+      if validate && reject_unknown_keys
+        params, unknown_errors = without_unknown_keys(params, version_class, remove_accepted: remove_extra_root_keys && !version_class.combination?)
+        key_errors += unknown_errors
+      elsif remove_extra_root_keys && !version_class.combination?
+        params = params.slice(*version_class.all_properties.keys)
+      end
       sent = params
       corrections = []
       params = version_class.coerce_params(params, lenient:) { |correction| corrections << correction }
@@ -45,6 +55,7 @@ module Verquest
 
       params, errors, invalid = validate ? validated_params(params, version_class, lenient:) : [params, [], []]
       with_invalid_corrections(corrections, invalid, sent).each(&on_correction) if on_correction
+      errors = key_errors + errors
       return validation_failure(errors) if errors.any?
 
       mapped_result(params, version_class)
@@ -56,9 +67,10 @@ module Verquest
     #   DealsIndexQuery.property_names(version: "2025-06") # => ["page", "archived", "sort_direction", "status", "created"]
     #
     # @param version [String, nil] Specific version to use, defaults to configuration setting
-    # @return [Array<String>] Root property names in declaration order, inherited ones included
+    # @return [Array<String>] Root property names in declaration order, inherited ones included; for a root one_of,
+    #   the names of its variants
     def property_names(version: nil)
-      resolve(version).all_properties.keys
+      resolve(version).root_property_names
     end
 
     # Returns the names of the filters the version declares

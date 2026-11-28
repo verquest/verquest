@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Added
+- `process(..., reject_unknown_keys: true)` (or `config.reject_unknown_keys`) reports root keys that the version doesn't declare as validation errors of type `unknown`, when params are validated. The message lists the names the version accepts (or ends with "It accepts none."), and `details` has them as `accepted`. The keys are removed before coercion and validation, and their errors come first, in one failure with the other validation errors. Keys that `reject_other_version_keys` reports keep their `other_version` error. Keys the schema accepts (`additionalProperties` not `false`, `unevaluatedProperties` not `false` without `additionalProperties`, or matching `patternProperties`) aren't unknown, and `remove_extra_root_keys` still drops them. Symbol keys are unknown. Pointers escape `~` and `/`. The option takes precedence over `remove_extra_root_keys`, but `config.reject_unknown_keys` doesn't apply to a call that passes `remove_extra_root_keys: true`. It applies to lenient versions. A version with a root `one_of` accepts the keys of any variant.
+
+### Changed
+- `property_names` of a version with a root `one_of` returns the names its variants declare, instead of `[nil]`, and `reject_other_version_keys` recognizes them.
+- With `reject_other_version_keys`, `process` no longer returns early with only the `other_version` errors. It removes those keys and validates the rest, so the `other_version` errors come first in one failure with the unknown-key and other validation errors. Code that expects exactly the `other_version` errors may now get more.
+
 ## [0.12.0] - 2026-11-17
 
 ### Added

@@ -66,11 +66,13 @@ module Verquest
 
     # Returns the root property names declared by any version
     #
+    # A version with a root one_of contributes the names of its variants.
+    #
     # Cached until the next version is added.
     #
     # @return [Array<String>] The property names
     def property_names
-      @property_names ||= versions.values.flat_map { |version| version.all_properties.keys }.uniq.freeze
+      @property_names ||= versions.values.flat_map(&:root_property_names).uniq.freeze
     end
 
     private

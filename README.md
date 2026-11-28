@@ -133,6 +133,8 @@ error.errors
 
 Set `config.current_version` to drop the `version:` argument, or `config.validation_error_handling = :result` to get a `Verquest::Result` instead of an exception (see [Configuration](#configuration)). For query and path parameters in controllers, see [Rails and rswag](docs/rails.md).
 
+With [`reject_unknown_keys`](#reject-unknown-keys) on, `params` also carries `controller`, `action`, `format` and route keys, so every request fails with an `unknown` error. Pass `request.request_parameters` or `request.query_parameters` instead, and turn off `wrap_parameters` in those controllers, as ParamsWrapper merges its wrapper key into `request_parameters`.
+
 ### JSON schema for OpenAPI
 
 `to_schema` returns the JSON Schema of a version for your API documentation. References stay `$ref`s:
@@ -928,7 +930,34 @@ DealsIndexQuery.process({"site_id" => "site_1"}, version: "2025-06", reject_othe
 # [{pointer: "/site_id", type: "other_version", message: "`site_id` isn't available in version 2025-06", details: nil}]
 ```
 
-`remove_extra_root_keys` still drops keys that no version declares, such as `utm_source`. The check works for body requests too, and runs only when `process` validates the params. `config.reject_other_version_keys` sets the default (`false`).
+`process` removes those keys and still validates the rest, so the `other_version` errors come first in one failure with the other validation errors. `remove_extra_root_keys` still drops keys that no version declares, such as `utm_source`. The check works for body requests too, and runs only when `process` validates the params. `config.reject_other_version_keys` sets the default (`false`).
+
+#### Reject unknown keys
+
+With `reject_unknown_keys: true`, `process` reports every root key that the version doesn't accept as a validation error, and lists the names it declares:
+
+```ruby
+DealsIndexQuery.process({"page" => "0", "colour" => "red"}, version: "2025-06", reject_unknown_keys: true)
+# raises Verquest::InvalidParamsError with
+# [{pointer: "/colour", type: "unknown",
+#   message: "`colour` isn't a parameter of version 2025-06. It accepts: page, archived, sort_direction, status, created.",
+#   details: {accepted: ["page", "archived", "sort_direction", "status", "created"]}},
+#  {pointer: "/page", ...}]
+```
+
+- `process` removes the unknown keys before it coerces and validates the params, so the schema doesn't also report them as additional properties. The `other_version` errors come first, then the unknown-key errors, then the other validation errors, in one failure.
+- A version that declares no properties ends the message with "It accepts none." and has `accepted: []`.
+- With `reject_other_version_keys: true`, a key that only another version declares gets its `other_version` error instead. Without it, that key is unknown.
+- A key the schema accepts isn't unknown: any key when `additionalProperties` isn't `false` (see `config.default_additional_properties`), or, without `additionalProperties`, when `unevaluatedProperties` isn't `false`, and keys that match `patternProperties`. `remove_extra_root_keys` still drops them; without it, `process` keeps and validates them. Other keywords that restrict keys, like `propertyNames`, are left to the schema's errors.
+- The option takes precedence over `remove_extra_root_keys`: unknown keys are reported, not dropped. `config.reject_unknown_keys` doesn't apply to a call that passes `remove_extra_root_keys: true`, so that call still drops extra keys.
+- The pointer escapes `~` and `/` in the key, as in `/a~1b` for `a/b`.
+- A lenient version reports unknown keys too; it never removes them as a correction. Corrections to other params are still yielded.
+- A version whose root is a `one_of` accepts the keys of any variant, and `accepted` and `property_names` list them all. A key of another variant than the one sent is left to the `oneOf` errors.
+- Corrections can be yielded even when `process` then fails, for example with an unknown key.
+- `process` reads String keys, as `ActionController::Parameters` gives them. A Symbol key is unknown; a declared one gets the message "`name` isn't a String key; process reads String keys only".
+- In Rails, pass `request.request_parameters` or `request.query_parameters`, not `params`, and turn off `wrap_parameters` (see [Process params in a Rails controller](#process-params-in-a-rails-controller)).
+
+The check works for body, query and path requests, and runs only when `process` validates the params. `config.reject_unknown_keys` sets the default (`false`).
 
 ### Path parameters
 
@@ -987,6 +1016,9 @@ Verquest.configure do |config|
 
   # Report root keys that only another version declares, see Filters
   config.reject_other_version_keys = false # default
+
+  # Report root keys that the version doesn't declare, instead of removing them, see Filters
+  config.reject_unknown_keys = false # default
   
   # Set custom version resolver
   config.version_resolver = CustomVersionResolver # default is `Verquest::VersionResolver`

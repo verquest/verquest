@@ -125,6 +125,36 @@ module Verquest
       @all_properties || super
     end
 
+    # Returns the names of the root properties, as clients send them
+    #
+    # For a root one_of, the names any variant declares.
+    #
+    # @return [Array<String>] Frozen root property names in declaration order
+    def root_property_names
+      @root_property_names || all_properties.keys.freeze
+    end
+
+    # Checks whether the schema accepts a root key, declared or not
+    #
+    # A key the version doesn't declare is accepted when additionalProperties
+    # isn't false (or, without it, unevaluatedProperties isn't false) or the key
+    # matches a patternProperties pattern. For a root
+    # one_of, a key is accepted when any variant accepts it.
+    #
+    # @param key [String] A root key from the params
+    # @return [Boolean] true when the schema accepts the key
+    def accepts_root_key?(key)
+      declares_root_key?(key) || @open_root || @root_key_patterns.any? { |pattern| pattern.match?(key) }
+    end
+
+    # Checks whether the version declares a root key
+    #
+    # @param key [String] A root key from the params
+    # @return [Boolean] true when the key is one of {#root_property_names}
+    def declares_root_key?(key)
+      @root_property_set.include?(key)
+    end
+
     # Copy properties and conditions from another version
     #
     # @param version [Verquest::Version] The version to copy properties from
@@ -169,6 +199,7 @@ module Verquest
         prepare_external_mapping
       end
 
+      prepare_root_keys
       prepare_parameters if parameters?
       @property_defaults = property_defaults?(validation_schema)
       @transformer = Transformer.new(layout: transformer_layout)
@@ -346,6 +377,61 @@ module Verquest
     end
 
     private
+
+    # Stores which root keys the schema accepts, for {#accepts_root_key?}
+    #
+    # A root one_of takes the union of its variants, read from the validation schema:
+    # their property names and patterns, and open when any variant is open or isn't
+    # an object schema with properties.
+    #
+    # @return [void]
+    def prepare_root_keys
+      roots = combination? ? root_variant_schemas : [schema_options]
+      names = combination? ? roots.flat_map { |root| root.fetch("properties", {}).keys }.uniq : all_properties.keys
+
+      @root_property_names = names.freeze
+      @root_property_set = names.to_set.freeze
+      @open_root = roots.any? { |root| open_object_schema?(root) || (combination? && !root.key?("properties")) }
+      @root_key_patterns = roots.flat_map { |root| root.fetch("patternProperties", {}).keys }.uniq
+        .map { |pattern| Regexp.new(pattern.to_s) }.freeze
+    end
+
+    # Returns the object schemas of a root one_of's variants
+    #
+    # Follows local $refs (a discriminated one_of keeps its variants in definitions)
+    # and unwraps the anyOf of a nullable variant, leaving out its null schema.
+    #
+    # @return [Array<Hash>] The variants' object schemas
+    def root_variant_schemas
+      validation_schema.fetch("oneOf", []).flat_map { |variant| object_schemas(variant) }
+    end
+
+    # @param schema [Hash] A variant schema, or an entry of its anyOf
+    # @return [Array<Hash>] The object schemas it stands for
+    def object_schemas(schema)
+      if (ref = schema["$ref"])&.start_with?("#/")
+        object_schemas(validation_schema.dig(*ref.delete_prefix("#/").split("/")) || {})
+      elsif schema.key?("anyOf") && !schema.key?("properties")
+        schema["anyOf"].flat_map { |entry| object_schemas(entry) }
+      elsif schema["type"] == "null"
+        []
+      else
+        [schema]
+      end
+    end
+
+    # Checks whether an object schema accepts keys it doesn't declare
+    #
+    # additionalProperties decides when it's set, as it evaluates every key;
+    # without it, unevaluatedProperties does.
+    #
+    # @param schema [Hash] An object schema
+    # @return [Boolean] true when undeclared keys are accepted
+    def open_object_schema?(schema)
+      return schema["additionalProperties"] != false if schema.key?("additionalProperties")
+
+      schema["unevaluatedProperties"] != false
+    end
 
     # Collects names from `then`/`else` branches and `allOf`, `anyOf` and `oneOf` entries, conservatively
     # (a name any alternative requires counts); `if` and `not` don't require anything
