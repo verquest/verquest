@@ -145,6 +145,18 @@ module Verquest
       add_rule(Conditions::Rules::Satisfies.new(name, camelize(schema_options)))
     end
 
+    # Requires the object at the condition's scope to have at least `count` properties
+    #
+    # The rule names no property, so `given { min_properties 1 }` holds for
+    # any non-empty object, including properties declared later.
+    #
+    # @param count [Integer] The least number of properties
+    # @return [void]
+    # @raise [Verquest::DefinitionError] If the count is not a positive Integer
+    def min_properties(count)
+      add_rule(Conditions::Rules::MinProperties.new(count))
+    end
+
     # Requires at least one of the rules in the block to hold
     #
     # @yield Block declaring the alternative rules

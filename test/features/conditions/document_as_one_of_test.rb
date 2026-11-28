@@ -59,7 +59,16 @@ module Verquest
           absent :reason
         end
       end,
-      none_on_branch_property: -> { none { present :reason } }
+      none_on_branch_property: -> { none { present :reason } },
+      min_properties: -> { min_properties 1 },
+      min_properties_several: -> { min_properties 3 },
+      any_min_properties: lambda do
+        any do
+          min_properties 2
+          present :note
+        end
+      end,
+      none_min_properties: -> { none { min_properties 2 } }
     }.freeze
 
     # Values for every property in the rule requests, nil meaning absent
@@ -188,6 +197,65 @@ module Verquest
       ]
 
       assert_equal given_blocks.transform_values { expected }, variants
+    end
+
+    # The then variant's required names already make it non-empty; the else variant negates min_properties
+    def test_min_properties_variants
+      request = Class.new(Verquest::Base) do
+        version "2025-09" do
+          field :source, type: :string
+          field :template, type: :string
+          field :description, type: :string
+
+          condition :source_and_template, document_as: :one_of do
+            given { min_properties 1 }
+            then_apply(title: "Content") { present :source, :template }
+            else_apply(title: "Empty") {}
+          end
+        end
+      end
+
+      schema = request.to_schema(version: "2025-09")
+      properties = {"source" => {"type" => "string"}, "template" => {"type" => "string"}, "description" => {"type" => "string"}}
+
+      assert_equal [
+        {"type" => "object", "title" => "Content", "properties" => properties, "additionalProperties" => false, "required" => %w[source template]},
+        {"type" => "object", "title" => "Empty", "properties" => properties, "additionalProperties" => false, "not" => {"minProperties" => 1}}
+      ], schema["oneOf"]
+
+      payloads = [{}, {"description" => "x"}, {"source" => "a"}, {"source" => "a", "template" => "b"}, {"source" => "a", "template" => "b", "description" => "x"}]
+
+      assert_equal [{}, payloads[3], payloads[4]], accepted(:draft2020_12, schema, payloads)
+      assert_equal accepted(:draft2020_12, request.to_validation_schema(version: "2025-09"), payloads), accepted(:draft2020_12, schema, payloads)
+    end
+
+    # Undeclared keys count too, so the else variant can't rule min_properties out and negates it
+    def test_min_properties_with_additional_or_pattern_properties
+      options = {
+        additional_properties: {additional_properties: {type: "string"}},
+        pattern_properties: {pattern_properties: {"^x_" => {type: "string"}}}
+      }
+      payloads = [{}, {"other" => "1"}, {"x_a" => "1"}, {"x_a" => "1", "x_b" => "2"}, {"source" => "a"}, {"source" => "a", "x_a" => "1"}, {"x_a" => 1}]
+
+      results = options.to_h do |key, schema_options|
+        request = Class.new(Verquest::Base) do
+          schema_options(**schema_options)
+
+          version "2025-09" do
+            field :source, type: :string
+
+            condition :content, document_as: :one_of do
+              given { min_properties 2 }
+              then_apply { present :source }
+            end
+          end
+        end
+        schema = request.to_schema(version: "2025-09")
+
+        [key, [schema["oneOf"][1]["not"], accepted(:draft2020_12, schema, payloads) == accepted(:draft2020_12, request.to_validation_schema(version: "2025-09"), payloads)]]
+      end
+
+      assert_equal({additional_properties: [{"minProperties" => 2}, true], pattern_properties: [{"minProperties" => 2}, true]}, results)
     end
 
     def test_open_scopes_forbid_the_other_branch_properties

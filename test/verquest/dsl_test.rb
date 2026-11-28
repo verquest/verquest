@@ -176,5 +176,89 @@ module Verquest
 
       assert_match(/Property .* is not defined/, error.message)
     end
+
+    # Preparing the unfinished version would raise "needs a given block with at least one rule" instead
+    def test_an_error_in_a_version_block_is_not_replaced
+      error = assert_raises(ArgumentError) do
+        Class.new(Verquest::Base) do
+          version "2025-06" do
+            field :a, type: :string
+
+            condition do
+              given { present }
+              then_apply { present :a }
+            end
+          end
+        end
+      end
+
+      assert_equal "Name at least one property", error.message
+    end
+
+    # The failing version is removed, so the class keeps its versions and the next version inherits from the last one defined
+    def test_a_rescued_failing_version_leaves_the_versions_as_before
+      request = Class.new(Verquest::Base) do
+        version("2025-06") { field :a, type: :string }
+
+        begin
+          version("2025-07") {
+            field :b, type: :string
+            raise ArgumentError, "boom"
+          }
+        rescue ArgumentError
+          nil
+        end
+
+        version("2025-08") { field :c, type: :string }
+      end
+
+      assert_equal %w[2025-06 2025-08], request.send(:versions).names
+      assert_equal %w[a c], request.property_names(version: "2025-08")
+    end
+
+    # A failing redefinition puts back the version it replaced
+    def test_a_rescued_failing_redefinition_restores_the_version
+      request = Class.new(Verquest::Base) do
+        version("2025-06") { field :a, type: :string }
+
+        begin
+          version("2025-06", inherit: false) { raise ArgumentError, "boom" }
+        rescue ArgumentError
+          nil
+        end
+      end
+
+      assert_equal %w[a], request.property_names(version: "2025-06")
+    end
+
+    # A block left with throw raises nothing, but the unfinished version is removed all the same
+    def test_a_version_left_with_throw_is_removed
+      request = Class.new(Verquest::Base) do
+        version("2025-06") { field :a, type: :string }
+
+        catch(:skip) {
+          version("2025-07") {
+            field :b, type: :string
+            throw :skip
+          }
+        }
+
+        version("2025-08") { field :c, type: :string }
+      end
+
+      assert_equal %w[2025-06 2025-08], request.send(:versions).names
+      assert_equal %w[a c], request.property_names(version: "2025-08")
+    end
+
+    # A String inherit is resolved before the new version is added, so it can't resolve to the new, empty version
+    def test_inherit_resolves_to_a_version_defined_before
+      request = Class.new(Verquest::Base) do
+        version("2025-01") { field :a, type: :string }
+        version("2025-06", inherit: "2025-12") { field :b, type: :string }
+        version("2025-01", inherit: "2025-01") { field :c, type: :string }
+      end
+
+      assert_equal [%w[a b], %w[a c]], [request.property_names(version: "2025-06"), request.property_names(version: "2025-01")]
+    end
   end
 end

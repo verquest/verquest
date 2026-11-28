@@ -44,6 +44,24 @@ module Verquest
       versions[version.name] = version
     end
 
+    # Returns the version declared with exactly this name
+    #
+    # @param version_name [String] The version name
+    # @return [Verquest::Version, nil] The version, or nil when none has that name
+    def find(version_name)
+      versions[version_name]
+    end
+
+    # Removes a version, putting back the one it replaced
+    #
+    # @param version [Verquest::Version] The version to remove
+    # @param replaced [Verquest::Version, nil] The version declared with the same name before it
+    # @return [void]
+    def remove(version, replaced: nil)
+      @property_names = nil
+      replaced ? versions[version.name] = replaced : versions.delete(version.name)
+    end
+
     # Resolve a version identifier to a specific Version object
     #
     # Uses the configured version resolver to determine which version to use

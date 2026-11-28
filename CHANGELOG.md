@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Added
+- `min_properties n` is a condition rule that holds when the condition's scope (the version's body, or the `object` or inline `collection` item it's declared in) has at least `n` properties. It names no property, so `given { min_properties 1 }` makes a `then_apply` apply to every non-empty body, including properties declared later, while `{}` stays valid. It compiles to `{"minProperties": n}`, works in `given`, `then_apply`, `else_apply`, `any` and `none`, and raises `Verquest::DefinitionError` unless `n` is a positive Integer. With `document_as: :one_of`, the `then` variant leaves it out when the variant requires at least `n` names, and the `else` variant gets `not: {"minProperties": n}`. As json_schemer inserts defaults and then validates again, a condition using `min_properties` in `given`, `then_apply` or `else_apply` (also inside `any` or `none`) raises `Verquest::DefinitionError` when its scope declares a property with a `default` and `insert_property_defaults` is on, checked when the version is defined. Raw `schema_options` keywords aren't checked. Two different counts in one block raise `ArgumentError`, like two `equals` on one property. In a lenient request, removing an invalid property can leave fewer than `n` properties, so the condition no longer applies.
+
+### Fixed
+- An error raised inside a `version` block, such as an invalid rule, is no longer replaced by the error that preparing the unfinished version raises (like "needs a given block with at least one rule"). The failed version is removed, a version with the same name it replaced is put back, and the next `version` inherits from the last one defined. A block left with `throw`, `break` or `return` removes its version the same way.
+- `version "...", inherit: "..."` resolves the version to inherit from before adding the new one, so it no longer resolves to the new, empty version (for example `inherit: "2025-12"` on a new `2025-06`, or redefining a version that inherits from itself).
+
 ## [0.13.0] - 2026-11-28
 
 ### Added

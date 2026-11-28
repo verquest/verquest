@@ -52,6 +52,13 @@ module Verquest
         rules.add_rule(rule)
       end
 
+      # Checks whether a rule of the branch counts properties
+      #
+      # @return [Boolean] true when the branch uses min_properties
+      def counts_properties?
+        rules.counts_properties?
+      end
+
       # Returns the names of the properties the rules use
       #
       # @return [Array<String>] The property names, without duplicates

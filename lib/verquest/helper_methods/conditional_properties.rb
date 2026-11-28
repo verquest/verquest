@@ -104,6 +104,7 @@ module Verquest
       # @return [void]
       # @raise [ArgumentError] If the JSON Schema version ignores conditions, the schema already
       #   has conditional keywords, a condition documented as one_of is not alone, or a condition is invalid
+      # @raise [Verquest::DefinitionError] If a condition counts properties the scope inserts defaults for
       def validate_conditions(schema)
         dialect = Verquest.configuration.json_schema_version
         raise ArgumentError, "Conditions need json_schema_version draft7 or later, or openapi31 (got #{dialect})" if UNSUPPORTED_DIALECTS.include?(dialect)
@@ -111,6 +112,8 @@ module Verquest
         raise ArgumentError, "A condition documented as one_of must be the only condition in its version" if conditions.size > 1 && conditions.any?(&:document_as)
 
         conditions.each { |condition| condition.validate!(all_properties.keys) }
+        default_names = schema.fetch("properties", {}).filter_map { |name, property| name if property.is_a?(Hash) && property.key?("default") }
+        conditions.each { |condition| condition.check_defaults!(default_names) }
       end
 
       # Builds the conditional keywords

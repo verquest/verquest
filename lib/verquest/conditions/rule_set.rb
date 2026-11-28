@@ -45,6 +45,13 @@ module Verquest
         rules.flat_map(&:property_names).uniq
       end
 
+      # Checks whether a rule counts properties, here or in a nested `any` or `none`
+      #
+      # @return [Boolean] true when the rules use min_properties
+      def counts_properties?
+        rules.any? { |rule| rule.is_a?(Rules::MinProperties) || (rule.is_a?(RuleSet) && rule.counts_properties?) }
+      end
+
       # Builds the merged schema fragment of all rules
       #
       # @param in_given [Boolean] Whether the rules are used inside `given`

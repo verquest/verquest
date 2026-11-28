@@ -163,6 +163,11 @@ module Verquest
 
     # Defines a new version with optional inheritance from another version
     #
+    # The version is prepared once the block finishes. When the block or preparing
+    # raises, or the block exits early with throw, break or return, the version is removed (a version it replaced is put back) and the
+    # current scope restored, so no half-defined version is left, and the error
+    # is raised as it is, not replaced by one from preparing unfinished declarations.
+    #
     # @param name [String] The name/identifier of the version
     # @param inherit [Boolean, String] Whether to inherit from current scope or specific version name
     # @param exclude_properties [Array<Symbol>] Properties to exclude when inheriting
@@ -170,20 +175,39 @@ module Verquest
     # @return [void]
     def version(name, inherit: true, exclude_properties: [], &block)
       version = Version.new(name:, location:)
+      source = inherit.is_a?(String) ? versions.resolve(inherit) : (@current_scope if inherit)
+      replaced = versions.find(version.name)
+      scope = [@current_scope, @defining_version, @default_options]
       versions.add(version)
+      defined = false
 
-      if inherit.is_a?(String)
-        version.copy_from(versions.resolve(inherit), exclude_properties:)
-      elsif inherit && @current_scope
-        version.copy_from(@current_scope, exclude_properties:)
+      begin
+        define_version(version, source:, exclude_properties:, &block)
+        defined = true
+      ensure
+        # Also on throw, break or return, which raise nothing
+        unless defined
+          versions.remove(version, replaced:)
+          @current_scope, @defining_version, @default_options = scope
+        end
       end
+    end
+
+    # Copies the inherited declarations, runs the version block and prepares the version
+    #
+    # @param version [Verquest::Version] The version being defined
+    # @param source [Verquest::Version, nil] The version to inherit from, resolved before the new one was added
+    # @param exclude_properties [Array<Symbol>] Properties to exclude when inheriting
+    # @yield Block defining the version's structure and properties
+    # @return [void]
+    def define_version(version, source:, exclude_properties:, &block)
+      version.copy_from(source, exclude_properties:) if source
 
       @default_options = {}
       @current_scope = version
       @defining_version = version
 
       instance_exec(&block)
-    ensure
       version.description ||= versions.description
       version.schema_options = versions.schema_options.merge(version.schema_options).transform_keys(&:to_s)
       version.prepare

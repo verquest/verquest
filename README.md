@@ -461,7 +461,25 @@ end
 ```
 
 - `given` (the `if`) holds rules only. `then_apply` and `else_apply` hold rules and property declarations. A condition needs `given` and at least one branch.
-- Rules: `present :a, :b`, `absent :a`, `equals :kind, "company"`, `value_in :kind, %w[a b]`, `satisfies :age, minimum: 18`, `any { ... }` and `none { ... }`. Rules in one block must all hold. Inside `given`, `equals`, `value_in` and `satisfies` also require their property.
+- Rules: `present :a, :b`, `absent :a`, `equals :kind, "company"`, `value_in :kind, %w[a b]`, `satisfies :age, minimum: 18`, `min_properties 1`, `any { ... }` and `none { ... }`. Rules in one block must all hold. Inside `given`, `equals`, `value_in` and `satisfies` also require their property.
+- `min_properties n` holds when the condition's scope (the version's body, or the `object` or `collection` item it's declared in) has at least `n` properties, counting every property left when the params are validated, so it names none and covers properties added later. Root keys that `remove_extra_root_keys` drops before validation aren't counted. It compiles to `{"minProperties": n}`. `n` must be a positive Integer, or `Verquest::DefinitionError` is raised. Unlike `schema_options min_properties: 1`, it doesn't reject `{}` (when the scope declares no defaults, which `minProperties` would count):
+
+  ```ruby
+  version "2025-09" do
+    field :source, type: :string
+    field :template, type: :string
+    field :description, type: :string
+
+    condition :source_and_template do # required unless the body is empty
+      given { min_properties 1 }
+      then_apply { present :source, :template }
+    end
+  end
+  # {"if": {"minProperties": 1}, "then": {"required": ["source", "template"]}}
+  # {} is valid, {"description": "x"} is missing source and template
+  ```
+
+  json_schemer inserts defaults and then validates again, so a default in the condition's scope would count as a sent property and `{}` would need `source` and `template`. A condition whose `given`, `then_apply` or `else_apply` uses `min_properties` (also inside `any` or `none`) raises `Verquest::DefinitionError` when its scope declares a property with a `default` (also in a branch) and `insert_property_defaults` is on. It's checked when the version is defined, so set `insert_property_defaults` before the request classes load. Remove the defaults, or set `insert_property_defaults = false`. Defaults of nested objects don't count. Raw `schema_options` keywords aren't checked: a `minProperties` in a raw `if` / `then` / `else`, or `schema_options min_properties: 1` itself, counts inserted defaults too. Two `min_properties` with different counts in one block conflict like two `equals` on one property and raise `ArgumentError`; use the larger count.
 - Branch properties are listed in the scope's `properties`, so `additionalProperties: false` keeps working and the mapping is the flat union. Each branch gets only rules: its required names, and `false` for properties that only the other branch declares. A missing branch is generated.
 - Several conditions on one scope go into `allOf`, one entry each.
 - `exclude_conditions :pricing` removes an inherited named condition in a later version. A named condition can be declared only once per scope, so exclude an inherited one before redeclaring it.
@@ -521,7 +539,7 @@ end
 }
 ```
 
-- Each variant lists the version's properties without the ones only the other branch declares, and adds its branch's rules. The `then` variant also holds the `given` rules, and the `else` variant `not` the `given` rules. A variant leaves them out when its required and forbidden properties already decide them, so `given { absent :percentage }` or `given { any { present :percentages; absent :percentage } }` documents as cleanly as `given { present :percentages }` when the branches require those properties. Values aren't compared, so `equals`, `value_in` and `satisfies` stay in the `then` variant. Both schemas accept the same payloads. When a rule clashes with a property's own schema (for example `given { absent :note }` against a declared `note`, or `satisfies :age, minimum: 18` against `minimum: 0`), the variant keeps both by adding the rule under `allOf`.
+- Each variant lists the version's properties without the ones only the other branch declares, and adds its branch's rules. The `then` variant also holds the `given` rules, and the `else` variant `not` the `given` rules. A variant leaves them out when its required and forbidden properties already decide them, so `given { absent :percentage }` or `given { any { present :percentages; absent :percentage } }` documents as cleanly as `given { present :percentages }` when the branches require those properties. Values aren't compared, so `equals`, `value_in` and `satisfies` stay in the `then` variant. `min_properties n` is left out of the `then` variant when it requires at least `n` names, and the `else` variant gets `not: {"minProperties": n}` unless it allows fewer than `n` properties. Both schemas accept the same payloads. When a rule clashes with a property's own schema (for example `given { absent :note }` against a declared `note`, or `satisfies :age, minimum: 18` against `minimum: 0`), the variant keeps both by adding the rule under `allOf`.
 - Validation still uses the `if` / `then` / `else` schema, so validation errors point at those rules, not at a `oneOf` variant.
 - When `additionalProperties` isn't `false`, the other branch's properties are forbidden with `false` in each variant.
 - Only for a condition in a version, and it must be the only condition in that version. The version's `description` stays at the root of the schema.
@@ -893,7 +911,7 @@ end
 | `datetime_offset` | `2025-01-12 15:30:00`, `...+0100` | `T` between the date and the time, and `Z` added or a colon added to the offset (`+01:00`) |
 | `invalid` | `page=0` | Removed when it still fails validation, except a filter or a required property, which is still rejected |
 
-A value gets at most one correction: a value that is still invalid after a correction is removed, except a filter or a property required by `required`, `dependentRequired` or a condition, which fails validation with its own error, as in strict requests. This is conservative: a property any `dependentRequired` or condition can require is kept even when the trigger is absent or the condition doesn't apply. `process` yields a `Verquest::Correction` for each, also before it raises for a validation failure: `path` is the JSON pointer of the corrected value (`/status/0`, `/created/gte`, or the removed root property), `name` its root property, `rule`, `from` as sent and `to`:
+A value gets at most one correction: a value that is still invalid after a correction is removed, except a filter or a property required by `required`, `dependentRequired` or a condition, which fails validation with its own error, as in strict requests. This is conservative: a property any `dependentRequired` or condition can require is kept even when the trigger is absent or the condition doesn't apply. Removing a property can still change which conditions apply: with `given { min_properties n }`, removing an invalid property can leave fewer than `n` properties, so the condition no longer applies. For `n = 1`, a query whose only property is removed becomes `{}` and passes; for `n >= 2`, removing one invalid property can be enough. `process` yields a `Verquest::Correction` for each, also before it raises for a validation failure: `path` is the JSON pointer of the corrected value (`/status/0`, `/created/gte`, or the removed root property), `name` its root property, `rule`, `from` as sent and `to`:
 
 ```ruby
 params = ListQuery.process(request.query_parameters) do |correction|

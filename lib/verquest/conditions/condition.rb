@@ -78,6 +78,24 @@ module Verquest
         raise ArgumentError, "#{label} uses unknown properties: #{unknown.join(", ")}" if unknown.any?
       end
 
+      # Rejects defaults the condition would count as sent properties
+      #
+      # json_schemer inserts defaults and then validates again, so with
+      # min_properties in `given`, `then_apply` or `else_apply`, an inserted
+      # default would count as a sent property.
+      #
+      # @param default_names [Array<String>] The scope's properties that declare a default
+      # @return [nil]
+      # @raise [Verquest::DefinitionError] If the condition counts properties and the scope inserts defaults
+      def check_defaults!(default_names)
+        return if default_names.empty? || !Verquest.configuration.insert_property_defaults
+        return unless given.counts_properties? || branch(:then).counts_properties? || branch(:else).counts_properties?
+
+        raise DefinitionError, "#{label} uses min_properties, but its scope declares defaults for #{default_names.join(", ")}. " \
+          "Defaults are inserted before conditions are checked, so they would count as sent properties. " \
+          "Remove the defaults, or set insert_property_defaults to false."
+      end
+
       # Returns the branch properties to list at the scope level
       #
       # @return [Hash<String, Verquest::Properties::Base>] The properties of both branches
